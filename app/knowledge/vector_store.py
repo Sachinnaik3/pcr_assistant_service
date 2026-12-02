@@ -38,8 +38,35 @@ class ProjectVectorStore:
         self.client.close()
 
     def _ensure_collection(self) -> None:
-        if self.client.collection_exists(self.collection_name):
-            return
+        if not self.client.collection_exists(self.collection_name):
+            self.client.create_collection(
+                collection_name=self.collection_name,
+                vectors_config={
+                    DENSE_VECTOR_NAME: models.VectorParams(
+                        size=settings.embedding_dim,
+                        distance=models.Distance.COSINE,
+                    )
+                },
+                sparse_vectors_config={
+                    SPARSE_VECTOR_NAME: models.SparseVectorParams(
+                        modifier=models.Modifier.IDF,
+                    )
+                },
+            )
+
+        for field_name in ("project_id", "doc_id", "parent_id", "section_category"):
+            self.client.create_payload_index(
+                collection_name=self.collection_name,
+                field_name=field_name,
+                field_schema=models.PayloadSchemaType.KEYWORD,
+            )
+        for bool_field in ("has_diagram", "has_table"):
+            self.client.create_payload_index(
+                collection_name=self.collection_name,
+                field_name=bool_field,
+                field_schema=models.PayloadSchemaType.BOOL,
+            )
+        return
 
         self.client.create_collection(
             collection_name=self.collection_name,

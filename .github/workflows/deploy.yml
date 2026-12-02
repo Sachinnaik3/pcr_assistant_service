@@ -27,10 +27,8 @@ jobs:
 
       - run: uv python install 3.12
 
-      - run: |
-          uv venv
-          uv pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
-          uv pip install -r pyproject.toml --group dev
+      - name: Install dependencies (CPU-only PyTorch)
+        run: uv sync --group dev --torch-backend=cpu
 
       - name: Run deterministic unit tests
         env:
@@ -62,10 +60,8 @@ jobs:
 
       - run: uv python install 3.12
 
-      - run: |
-          uv venv
-          uv pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
-          uv pip install -r pyproject.toml --group dev
+      - name: Install dependencies (CPU-only PyTorch)
+        run: uv sync --group dev --torch-backend=cpu
 
       - name: Run LLM-as-a-Judge Quality Gate
         env:
