@@ -1,0 +1,30 @@
+# Git & Documentation
+.git/
+.gitignore
+README.md
+docs/
+
+# Python virtual environments & caches (Mac binaries must not enter Linux container)
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets (ALWAYS pass via Cloud Run Secret Manager / env vars at runtime!)
+.env
+.env.*
+
+# Heavy local dev files not needed in Cloud Run API container
+.langfuse/
+.fastembed_cache/
+data/raw/
+data/parsed/
+data/qdrant_db/
+data/images
+data/checkpoints/
+tests/
+ui/
+scripts/
+.DS_Store

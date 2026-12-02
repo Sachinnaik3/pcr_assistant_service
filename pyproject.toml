@@ -24,6 +24,7 @@ dependencies = [
     "langgraph>=1.2.24",
     "streamlit>=1.67.0",
     "langchain-google-genai>=4.5.3",
+    "google-cloud-storage>=3.17.2",
 ]
 
 [dependency-groups]

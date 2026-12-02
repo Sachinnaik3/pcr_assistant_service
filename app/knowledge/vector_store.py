@@ -1,4 +1,5 @@
 import uuid
+import warnings
 from google import genai
 from google.genai import types
 from google.genai.errors import APIError
@@ -19,7 +20,14 @@ def _deterministic_point_id(chunk_id: str) -> str:
 
 class ProjectVectorStore:
     def __init__(self) -> None:
-        self.client = QdrantClient(path=str(settings.qdrant_dir))
+        if settings.qdrant_url:
+            self.client = QdrantClient(
+                url=settings.qdrant_url,
+                api_key=settings.qdrant_api_key,
+            )
+        else:
+            self.client = QdrantClient(path=str(settings.qdrant_dir))
+
         self.collection_name = settings.collection_name
         self.genai_client = genai.Client(api_key=settings.google_api_key)
         self.sparse_model = SparseTextEmbedding(model_name="Qdrant/bm25")
@@ -28,8 +36,6 @@ class ProjectVectorStore:
     def close(self) -> None:
         """Closes the underlying Qdrant client and releases any local storage lock."""
         self.client.close()
-
-        
 
     def _ensure_collection(self) -> None:
         if self.client.collection_exists(self.collection_name):
@@ -50,13 +56,15 @@ class ProjectVectorStore:
             },
         )
 
-        # Payload indexes for fast metadata filtering
-        for field_name in ("project_id", "doc_id", "parent_id", "section_category"):
-            self.client.create_payload_index(
-                collection_name=self.collection_name,
-                field_name=field_name,
-                field_schema=models.PayloadSchemaType.KEYWORD,
-            )
+        # Payload indexes for fast metadata filtering (used by Qdrant Cloud; harmless in local mode)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            for field_name in ("project_id", "doc_id", "parent_id", "section_category"):
+                self.client.create_payload_index(
+                    collection_name=self.collection_name,
+                    field_name=field_name,
+                    field_schema=models.PayloadSchemaType.KEYWORD,
+                )
 
     def _embed_dense_batch(
         self, texts: list[str], task_type: str = "RETRIEVAL_DOCUMENT"

@@ -31,6 +31,14 @@ class Settings(BaseSettings):
     qdrant_dir: Path = base_dir / "data" / "qdrant_db"
     collection_name: str = "project_knowledge_base"
 
+    # Cloud Vector DB (Qdrant Cloud — leave blank to use local disk data/qdrant_db)
+    qdrant_url: str | None = None
+    qdrant_api_key: str | None = None
+
+    # Cloud Asset Storage (Google Cloud Storage — leave blank to use local data/images)
+    gcs_bucket_name: str | None = None
+
+
 
     # Observability & Evals (Langfuse)
     langfuse_public_key: str | None = None

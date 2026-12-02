@@ -13,6 +13,7 @@ from google.genai.errors import APIError
 from PIL import Image
 
 from app.config import settings
+from app.core.storage import DiagramAssetStorage
 from app.schemas import ParsedDocument, SourceType
 
 DIAGRAM_PROMPT = """
@@ -36,6 +37,7 @@ class PDFParser:
             }
         )
         self.genai_client = genai.Client(api_key=settings.google_api_key)
+        self.asset_storage = DiagramAssetStorage()
 
     def _describe_with_openrouter(self, image: Image.Image, idx: int) -> str | None:
         """Fallback VLM call via OpenRouter when Gemini hits quota/rate limits."""
@@ -107,7 +109,7 @@ class PDFParser:
         return self._describe_with_openrouter(image, idx)
 
     def parse(self, file_path: Path, project_id: str) -> ParsedDocument:
-        """Converts a PDF into canonical Markdown and saves both .md and diagram PNGs locally."""
+        """Converts a PDF into canonical Markdown and persists diagram PNGs to GCS or local disk."""
         file_bytes = file_path.read_bytes()
         doc_id = f"pdf_{hashlib.sha256(file_bytes).hexdigest()[:12]}"
 
@@ -116,7 +118,6 @@ class PDFParser:
 
         markdown_text = doc.export_to_markdown()
         print(f"Total pictures detected by Docling: {len(doc.pictures)}")
-        doc_images_dir = settings.images_dir / doc_id
 
         for idx, picture in enumerate(doc.pictures, start=1):
             marker_pos = markdown_text.find("<!-- image -->")
@@ -133,13 +134,14 @@ class PDFParser:
             description = self._describe_diagram(pil_img, idx)
 
             if description:
-                doc_images_dir.mkdir(parents=True, exist_ok=True)
                 img_filename = f"diagram_{idx}.png"
-                img_path = doc_images_dir / img_filename
-                pil_img.save(img_path, format="PNG")
-                print(f"  [Saved] {img_path}")
+                image_uri = self.asset_storage.save_diagram(
+                    doc_id=doc_id,
+                    filename=img_filename,
+                    image=pil_img,
+                )
+                print(f"  [Saved] {image_uri}")
 
-                image_uri = f"/static/images/{doc_id}/{img_filename}"
                 text_before = markdown_text[:marker_pos]
                 headings = re.findall(r"^#{1,2}\s+(.+)$", text_before, flags=re.MULTILINE)
                 parent_heading = headings[-1].strip() if headings else "Document Overview"
