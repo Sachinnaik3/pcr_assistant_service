@@ -1,0 +1,22 @@
+# Python & uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets (NEVER commit .env!)
+.env
+.env.*
+!.env.example
+
+# Local runtime data & caches
+data/raw/
+data/parsed/
+data/qdrant_db/
+data/images/
+data/checkpoints/
+.fastembed_cache/
+.DS_Store
+.langfuse/

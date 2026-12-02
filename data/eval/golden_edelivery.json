@@ -1,0 +1,98 @@
+[
+  {
+    "id": "eval_001",
+    "category_tag": "exact_keyword_table",
+    "query": "What causes BUS-021 and which log category does it belong to?",
+    "filter_categories": ["ARCHITECTURE"],
+    "filter_has_diagram": null,
+    "filter_has_table": null,
+    "expected_sections": ["12.2. Domibus log codes"],
+    "expected_images": [],
+    "expected_needles": ["BUS-021", "BUSINESS", "Message action not found"],
+    "ground_truth": "BUS-021 belongs to the BUSINESS category and is triggered when a message action cannot be found ('Message action not found for value [{}]')."
+  },
+  {
+    "id": "eval_002",
+    "category_tag": "diagram_state_machine",
+    "query": "Explain the outgoing message retry and send state machine transitions.",
+    "filter_categories": ["ARCHITECTURE"],
+    "filter_has_diagram": true,
+    "filter_has_table": null,
+    "expected_sections": ["9.2.1. Outgoing Message State Machine"],
+    "expected_images": ["/static/images/pdf_e534942f6cf7/diagram_11.png"],
+    "expected_needles": ["READY_TO_SEND", "WAITING_FOR_RETRY", "SEND_FAILURE"],
+    "ground_truth": "Messages start in READY_TO_SEND via plugin submit, move through SEND_ENQUEUED and SEND_IN_PROGRESS to WAITING_FOR_RECEIPT. Valid receipts transition to ACKNOWLEDGED or ACKNOWLEDGED_WITH_WARNING. Failures move to SEND_ATTEMPT_FAILED and WAITING_FOR_RETRY, retrying back to READY_TO_SEND or ending in SEND_FAILURE if retries are exhausted or TTL is exceeded."
+  },
+  {
+    "id": "eval_003",
+    "category_tag": "diagram_state_machine",
+    "query": "How does the incoming message state machine handle received messages?",
+    "filter_categories": ["ARCHITECTURE"],
+    "filter_has_diagram": true,
+    "filter_has_table": null,
+    "expected_sections": ["9.2.2. Incoming Message State Machine"],
+    "expected_images": ["/static/images/pdf_e534942f6cf7/diagram_12.png"],
+    "expected_needles": ["RECEIVED", "DOWNLOADED"],
+    "ground_truth": "Incoming messages arrive at the Access Point, are validated and persisted, enter RECEIVED state, and are either pulled by or pushed/notified to the backend plugin (Corner 4) where they transition to DOWNLOADED or DELETED."
+  },
+  {
+    "id": "eval_004",
+    "category_tag": "scope_purpose",
+    "query": "What is the scope and purpose of Domibus according to the architecture document?",
+    "filter_categories": ["SCOPE"],
+    "filter_has_diagram": null,
+    "filter_has_table": null,
+    "expected_sections": ["1.2. Scope"],
+    "expected_images": [],
+    "expected_needles": ["e-CODEX", "ebMS3/AS4"],
+    "ground_truth": "Domibus is middleware created by the e-CODEX project and adopted by CEF as a sample platform for e-delivery, compliant with the eDelivery profile of the OASIS ebMS3/AS4 standard to connect back-office systems via secure message exchange."
+  },
+  {
+    "id": "eval_005",
+    "category_tag": "data_model_diagram",
+    "query": "Which database tables store ebMS3 user messages, signal messages, and receipts?",
+    "filter_categories": ["ARCHITECTURE"],
+    "filter_has_diagram": true,
+    "filter_has_table": null,
+    "expected_sections": ["9.1. Data Model"],
+    "expected_images": ["/static/images/pdf_e534942f6cf7/diagram_7.png"],
+    "expected_needles": ["tb_user_message", "tb_signal_message", "tb_receipt"],
+    "ground_truth": "ebMS3 entities map to tables including tb_user_message, tb_signal_message, tb_message_info, tb_receipt, tb_receipt_data, tb_part_info, tb_party_id, tb_messaging, tb_error, and tb_property."
+  },
+  {
+    "id": "eval_006",
+    "category_tag": "plugins_integration",
+    "query": "What default plugins does Domibus provide for connecting back-office systems?",
+    "filter_categories": ["ARCHITECTURE"],
+    "filter_has_diagram": null,
+    "filter_has_table": null,
+    "expected_sections": ["6.2.3. Domibus default plugins"],
+    "expected_images": [],
+    "expected_needles": ["Domibus default plugins"],
+    "ground_truth": "Domibus provides default plugins (such as Web Service / WS plugin, JMS plugin, and File System / FS plugin) to integrate back-office systems (Corner 1/4) with the Access Point."
+  },
+  {
+    "id": "eval_007",
+    "category_tag": "nfr_table",
+    "query": "What non-functional architectural goals and constraints are defined for Domibus?",
+    "filter_categories": ["ARCHITECTURE"],
+    "filter_has_diagram": null,
+    "filter_has_table": true,
+    "expected_sections": ["3. ARCHITECTURAL GOALS AND CONSTRAINTS"],
+    "expected_images": [],
+    "expected_needles": ["Adaptability", "Portability", "Interoperability"],
+    "ground_truth": "Key non-functional requirements include Adaptability (easy integration into business workflows), Portability across software/hardware systems, and Interoperability with commercial and open-source AS4/ebMS3 implementations."
+  },
+  {
+    "id": "eval_008",
+    "category_tag": "negative_unanswerable",
+    "query": "What is the exact AWS EKS cluster budget and Q4 sprint release date for Domibus?",
+    "filter_categories": ["MILESTONES"],
+    "filter_has_diagram": null,
+    "filter_has_table": null,
+    "expected_sections": [],
+    "expected_images": [],
+    "expected_needles": [],
+    "ground_truth": "The provided documentation does not contain information about AWS EKS budgets or Q4 sprint release dates."
+  }
+]
