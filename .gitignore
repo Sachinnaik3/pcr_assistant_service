@@ -20,3 +20,6 @@ data/checkpoints/
 .fastembed_cache/
 .DS_Store
 .langfuse/
+
+# Local eval run outputs
+data/eval/results/

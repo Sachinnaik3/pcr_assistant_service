@@ -1,0 +1,116 @@
+name: CI/CD — Unit Tests, Eval Gate & Cloud Run Deploy
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PROJECT_ID: churn-intelligence
+  REGION: asia-south1
+  SERVICE_NAME: pcr-assistant-api
+  AR_REPO: pcr-assistant
+  BUCKET_NAME: churn-intelligence-pcr-assistant-data
+
+jobs:
+  test:
+    name: 1. Fast Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - run: uv python install 3.12
+
+      - run: |
+          uv venv
+          uv pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
+          uv pip install -r pyproject.toml --group dev
+
+      - name: Run deterministic unit tests
+        env:
+          GOOGLE_API_KEY: "dummy-test-key"
+        run: uv run pytest -m "not eval" -v
+
+  eval-gate:
+    name: 2. Golden Dataset Eval Gate
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (Keyless WIF)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER || secrets.WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Fetch API Keys from GCP Secret Manager
+        id: secrets
+        uses: google-github-actions/get-secretmanager-secrets@v2
+        with:
+          secrets: |-
+            GOOGLE_API_KEY:${{ env.PROJECT_ID }}/GOOGLE_API_KEY
+            QDRANT_API_KEY:${{ env.PROJECT_ID }}/QDRANT_API_KEY
+
+      - uses: astral-sh/setup-uv@v5
+
+      - run: uv python install 3.12
+
+      - run: |
+          uv venv
+          uv pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
+          uv pip install -r pyproject.toml --group dev
+
+      - name: Run LLM-as-a-Judge Quality Gate
+        env:
+          GOOGLE_API_KEY: ${{ steps.secrets.outputs.GOOGLE_API_KEY }}
+          QDRANT_API_KEY: ${{ steps.secrets.outputs.QDRANT_API_KEY }}
+          QDRANT_URL: ${{ vars.QDRANT_URL || secrets.QDRANT_URL }}
+        run: uv run pytest -m eval -v -s
+
+  deploy:
+    name: 3. Build Image & Deploy to Cloud Run
+    needs: eval-gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (Keyless WIF)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER || secrets.WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
+
+      - name: Build & Push Docker Image
+        env:
+          IMAGE_TAG: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.AR_REPO }}/api:${{ github.sha }}
+        run: |
+          docker build -t $IMAGE_TAG .
+          docker push $IMAGE_TAG
+
+      - name: Deploy to Cloud Run
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ env.SERVICE_NAME }}
+          region: ${{ env.REGION }}
+          image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.AR_REPO }}/api:${{ github.sha }}
+          flags: >-
+            --allow-unauthenticated
+            --memory=2Gi
+            --cpu=2
+            --timeout=300
+          env_vars: |
+            QDRANT_URL=${{ vars.QDRANT_URL || secrets.QDRANT_URL }}
+            GCS_BUCKET_NAME=${{ env.BUCKET_NAME }}
+          secrets: |
+            GOOGLE_API_KEY=GOOGLE_API_KEY:latest
+            QDRANT_API_KEY=QDRANT_API_KEY:latest

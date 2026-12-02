@@ -31,3 +31,8 @@ dependencies = [
 dev = [
     "pytest>=9.2.0",
 ]
+
+[tool.pytest.ini_options]
+markers = [
+    "eval: live LLM-as-a-Judge evaluation gate against Qdrant Cloud",
+]
