@@ -108,7 +108,9 @@ jobs:
           image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.AR_REPO }}/api:${{ github.sha }}
           flags: >-
             --allow-unauthenticated
-            --memory=2Gi
+            --memory=4Gi
+            --concurrency=2
+            --max-instances=5
             --cpu=2
             --timeout=300
           env_vars: |
