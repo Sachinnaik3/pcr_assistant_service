@@ -1,4 +1,5 @@
 import shutil
+import threading
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
@@ -11,6 +12,9 @@ from app.knowledge.chunker import MarkdownChunker
 from app.knowledge.retriever import RetrievedSource
 
 router = APIRouter(prefix="/api/v1", tags=["assistant"])
+
+# Guard heavy Docling model execution so only 1 PDF is parsed in RAM at a time per container
+_PARSE_SEMAPHORE = threading.Semaphore(1)
 
 
 class ChatRequest(BaseModel):
@@ -109,19 +113,23 @@ def upload_document(
     with dest_path.open("wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
-    parser = PDFParser()
-    parsed_doc = parser.parse(file_path=dest_path, project_id=project_id)
+    try:
+        parser = getattr(request.app.state, "pdf_parser", None) or PDFParser()
+        with _PARSE_SEMAPHORE:
+            parsed_doc = parser.parse(file_path=dest_path, project_id=project_id)
 
-    chunker = MarkdownChunker()
-    chunks = (
-        chunker.chunk_document(parsed_doc)
-        if hasattr(chunker, "chunk_document")
-        else chunker.chunk(parsed_doc)
-    )
+        chunker = MarkdownChunker()
+        chunks = (
+            chunker.chunk_document(parsed_doc)
+            if hasattr(chunker, "chunk_document")
+            else chunker.chunk(parsed_doc)
+        )
 
-    store = request.app.state.vector_store
-    store.delete_document(parsed_doc.doc_id)
-    indexed_count = store.upsert_chunks(chunks)
+        store = request.app.state.vector_store
+        store.delete_document(parsed_doc.doc_id)
+        indexed_count = store.upsert_chunks(chunks)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"{type(exc).__name__}: {exc}") from exc
 
     return UploadResponse(
         doc_id=parsed_doc.doc_id,
@@ -164,4 +172,3 @@ def chat_with_assistant(request: Request, body: ChatRequest) -> ChatResponse:
         diagrams=diagrams,
         debug_info=result.get("debug_info", {}),
     )
-

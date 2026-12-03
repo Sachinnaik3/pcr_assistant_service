@@ -8,6 +8,7 @@ from langfuse import get_client
 from app.agents.orchestrator import build_assistant_graph
 from app.api.routes import router as api_router
 from app.config import settings
+from app.ingestion.pdf_parser import PDFParser
 from app.knowledge.retriever import KnowledgeRetriever
 from app.knowledge.vector_store import ProjectVectorStore
 
@@ -20,6 +21,7 @@ async def lifespan(app: FastAPI):
     app.state.vector_store = store
     app.state.retriever = retriever
     app.state.run_assistant = build_assistant_graph(retriever=retriever)
+    app.state.pdf_parser = PDFParser()
     try:
         yield
     finally:
