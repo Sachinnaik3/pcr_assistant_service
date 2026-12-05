@@ -1,9 +1,12 @@
-name: CI/CD — Unit Tests, Eval Gate & Cloud Run Deploy
+name: CI/CD — Dev, Staging & Production
 
 on:
+  pull_request:
+    branches: [main]
   push:
-    branches:
-      - main
+    branches: [main]
+    tags:
+      - "v*.*.*"
 
 permissions:
   contents: read
@@ -12,19 +15,16 @@ permissions:
 env:
   PROJECT_ID: churn-intelligence
   REGION: asia-south1
-  SERVICE_NAME: pcr-assistant-api
   AR_REPO: pcr-assistant
-  BUCKET_NAME: churn-intelligence-pcr-assistant-data
 
 jobs:
+  # 1. DEV GATE: Fast deterministic unit tests
   test:
     name: 1. Fast Unit Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: astral-sh/setup-uv@v5
-
       - run: uv python install 3.12
 
       - name: Install dependencies (CPU-only PyTorch)
@@ -37,48 +37,14 @@ jobs:
           GOOGLE_API_KEY: "dummy-test-key"
         run: uv run pytest -m "not eval" -v
 
-  eval-gate:
-    name: 2. Golden Dataset Eval Gate
+  # 2. BUILD ONCE: Build image once and attach SHA + SemVer tag (if release)
+  build:
+    name: 2. Build & Tag Image
     needs: test
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Authenticate to Google Cloud (Keyless WIF)
-        uses: google-github-actions/auth@v2
-        with:
-          project_id: ${{ env.PROJECT_ID }}
-          workload_identity_provider: ${{ vars.WIF_PROVIDER || secrets.WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
-
-      - name: Fetch API Keys from GCP Secret Manager
-        id: secrets
-        uses: google-github-actions/get-secretmanager-secrets@v2
-        with:
-          secrets: |-
-            GOOGLE_API_KEY:${{ env.PROJECT_ID }}/GOOGLE_API_KEY
-            QDRANT_API_KEY:${{ env.PROJECT_ID }}/QDRANT_API_KEY
-
-      - uses: astral-sh/setup-uv@v5
-
-      - run: uv python install 3.12
-
-      - name: Install dependencies (CPU-only PyTorch)
-        run: |
-          uv venv
-          uv pip install --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match -r pyproject.toml --group dev
-
-      - name: Run LLM-as-a-Judge Quality Gate
-        env:
-          GOOGLE_API_KEY: ${{ steps.secrets.outputs.GOOGLE_API_KEY }}
-          QDRANT_API_KEY: ${{ steps.secrets.outputs.QDRANT_API_KEY }}
-          QDRANT_URL: ${{ vars.QDRANT_URL || secrets.QDRANT_URL }}
-        run: uv run pytest -m eval -v -s
-
-  deploy:
-    name: 3. Build Image & Deploy to Cloud Run
-    needs: eval-gate
-    runs-on: ubuntu-latest
+    outputs:
+      image_uri: ${{ steps.meta.outputs.image_uri }}
     steps:
       - uses: actions/checkout@v4
 
@@ -93,19 +59,112 @@ jobs:
         run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
 
       - name: Build & Push Docker Image
-        env:
-          IMAGE_TAG: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.AR_REPO }}/api:${{ github.sha }}
+        id: meta
         run: |
-          docker build -t $IMAGE_TAG .
-          docker push $IMAGE_TAG
+          BASE_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.AR_REPO }}/api"
+          SHA_TAG="${BASE_IMAGE}:sha-${{ github.sha }}"
+          echo "image_uri=${SHA_TAG}" >> $GITHUB_OUTPUT
 
-      - name: Deploy to Cloud Run
+          docker build -t "${SHA_TAG}" .
+          docker push "${SHA_TAG}"
+
+          # Alias the exact same image with the release tag (e.g. v1.0.0)
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            docker tag "${SHA_TAG}" "${BASE_IMAGE}:${{ github.ref_name }}"
+            docker push "${BASE_IMAGE}:${{ github.ref_name }}"
+          fi
+
+  # 3. STAGING: Deploy to practice Cloud Run service & run health + eval gate
+  deploy-staging:
+    name: 3. Deploy to Staging & Eval Gate
+    needs: build
+    environment: staging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (Keyless WIF)
+        uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          workload_identity_provider: ${{ vars.WIF_PROVIDER || secrets.WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Deploy to Staging Cloud Run
+        id: stg
         uses: google-github-actions/deploy-cloudrun@v2
         with:
           project_id: ${{ env.PROJECT_ID }}
-          service: ${{ env.SERVICE_NAME }}
+          service: pcr-assistant-api-staging
           region: ${{ env.REGION }}
-          image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.AR_REPO }}/api:${{ github.sha }}
+          image: ${{ needs.build.outputs.image_uri }}
+          flags: >-
+            --allow-unauthenticated
+            --memory=4Gi
+            --concurrency=2
+            --max-instances=2
+            --cpu=2
+            --timeout=300
+          env_vars: |
+            APP_ENV=staging
+            COLLECTION_NAME=project_knowledge_base_staging
+            QDRANT_URL=${{ vars.QDRANT_URL || secrets.QDRANT_URL }}
+            GCS_BUCKET_NAME=churn-intelligence-pcr-assistant-staging
+          secrets: |
+            GOOGLE_API_KEY=GOOGLE_API_KEY:latest
+            QDRANT_API_KEY=QDRANT_API_KEY:latest
+
+      - name: Verify Staging Health
+        run: |
+          curl --fail --retry 3 --retry-delay 5 "${{ steps.stg.outputs.url }}/api/v1/health"
+
+      - name: Fetch API Keys from GCP Secret Manager
+        id: secrets
+        uses: google-github-actions/get-secretmanager-secrets@v2
+        with:
+          secrets: |-
+            GOOGLE_API_KEY:${{ env.PROJECT_ID }}/GOOGLE_API_KEY
+            QDRANT_API_KEY:${{ env.PROJECT_ID }}/QDRANT_API_KEY
+
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.12
+
+      - name: Install dependencies (CPU-only PyTorch)
+        run: |
+          uv venv
+          uv pip install --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match -r pyproject.toml --group dev
+
+      - name: Run LLM-as-a-Judge Quality Gate
+        env:
+          GOOGLE_API_KEY: ${{ steps.secrets.outputs.GOOGLE_API_KEY }}
+          QDRANT_API_KEY: ${{ steps.secrets.outputs.QDRANT_API_KEY }}
+          QDRANT_URL: ${{ vars.QDRANT_URL || secrets.QDRANT_URL }}
+          COLLECTION_NAME: project_knowledge_base_staging
+        run: uv run pytest -m eval -v -s
+
+  # 4. PRODUCTION: Promotes exact verified image on v*.*.* release tags after manual approval
+  deploy-production:
+    name: 4. Promote to Production
+    needs: [build, deploy-staging]
+    if: startsWith(github.ref, 'refs/tags/v')
+    environment: production
+    runs-on: ubuntu-latest
+    steps:
+      - name: Authenticate to Google Cloud (Keyless WIF)
+        uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          workload_identity_provider: ${{ vars.WIF_PROVIDER || secrets.WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Deploy Verified Image to Production Cloud Run
+        id: prod
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          service: pcr-assistant-api
+          region: ${{ env.REGION }}
+          image: ${{ needs.build.outputs.image_uri }}
           flags: >-
             --allow-unauthenticated
             --memory=4Gi
@@ -114,8 +173,14 @@ jobs:
             --cpu=2
             --timeout=300
           env_vars: |
+            APP_ENV=production
+            COLLECTION_NAME=project_knowledge_base
             QDRANT_URL=${{ vars.QDRANT_URL || secrets.QDRANT_URL }}
-            GCS_BUCKET_NAME=${{ env.BUCKET_NAME }}
+            GCS_BUCKET_NAME=churn-intelligence-pcr-assistant-data
           secrets: |
             GOOGLE_API_KEY=GOOGLE_API_KEY:latest
             QDRANT_API_KEY=QDRANT_API_KEY:latest
+
+      - name: Verify Production Health
+        run: |
+          curl --fail --retry 3 --retry-delay 5 "${{ steps.prod.outputs.url }}/api/v1/health"

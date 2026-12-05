@@ -4,6 +4,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    # Environment ("dev" | "staging" | "production")
+    app_env: str = "dev"
+
     # Primary Gemini API Key
     google_api_key: str = Field(
         validation_alias=AliasChoices("google_api_key", "gemini_api_key")
@@ -37,8 +40,6 @@ class Settings(BaseSettings):
 
     # Cloud Asset Storage (Google Cloud Storage — leave blank to use local data/images)
     gcs_bucket_name: str | None = None
-
-
 
     # Observability & Evals (Langfuse)
     langfuse_public_key: str | None = None
