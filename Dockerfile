@@ -37,6 +37,7 @@ WORKDIR /app
 
 COPY --from=builder --chown=appuser:appgroup /app/.venv /app/.venv
 COPY --chown=appuser:appgroup app ./app
+COPY --chown=appuser:appgroup ui ./ui
 
 RUN mkdir -p /app/data/raw /app/data/parsed /app/data/images /app/data/qdrant_db && \
     chown -R appuser:appgroup /app/data

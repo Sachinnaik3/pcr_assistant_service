@@ -35,6 +35,7 @@ jobs:
       - name: Run deterministic unit tests
         env:
           GOOGLE_API_KEY: "dummy-test-key"
+          LANGFUSE_TRACING_ENABLED: "false"
         run: uv run pytest -m "not eval" -v
 
   # 2. BUILD ONCE: Build image once and attach SHA + SemVer tag (if release)
@@ -68,13 +69,13 @@ jobs:
           docker build -t "${SHA_TAG}" .
           docker push "${SHA_TAG}"
 
-          # Alias the exact same image with the release tag (e.g. v1.0.0)
+          # Alias the exact same image with the release tag (e.g. v1.1.0)
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
             docker tag "${SHA_TAG}" "${BASE_IMAGE}:${{ github.ref_name }}"
             docker push "${BASE_IMAGE}:${{ github.ref_name }}"
           fi
 
-  # 3. STAGING: Deploy to practice Cloud Run service & run health + eval gate
+  # 3. STAGING: Deploy API + UI to Staging & run health + eval gate
   deploy-staging:
     name: 3. Deploy to Staging & Eval Gate
     needs: build
@@ -90,7 +91,7 @@ jobs:
           workload_identity_provider: ${{ vars.WIF_PROVIDER || secrets.WIF_PROVIDER }}
           service_account: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
 
-      - name: Deploy to Staging Cloud Run
+      - name: Deploy Staging API to Cloud Run
         id: stg
         uses: google-github-actions/deploy-cloudrun@v2
         with:
@@ -113,10 +114,37 @@ jobs:
           secrets: |
             GOOGLE_API_KEY=GOOGLE_API_KEY:latest
             QDRANT_API_KEY=QDRANT_API_KEY:latest
+            APP_API_KEY=APP_API_KEY:latest  # NEW: Locks Staging API with X-API-Key
 
-      - name: Verify Staging Health
+      - name: Verify Staging API Health
         run: |
           curl --fail --retry 3 --retry-delay 5 "${{ steps.stg.outputs.url }}/api/v1/health"
+
+      # NEW: Deploy Staging Streamlit UI using the exact same Docker image
+      - name: Deploy Staging Streamlit UI to Cloud Run
+        id: stg_ui
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          service: pcr-assistant-ui-staging
+          region: ${{ env.REGION }}
+          image: ${{ needs.build.outputs.image_uri }}
+          flags: >-
+            --allow-unauthenticated
+            --memory=512Mi
+            --cpu=1
+            --max-instances=2
+            --command=/app/.venv/bin/streamlit
+            --args=run,ui/streamlit_app.py,--server.port=8080,--server.address=0.0.0.0,--server.enableCORS=false,--server.enableXsrfProtection=false
+          env_vars: |
+            API_BASE_URL=${{ steps.stg.outputs.url }}
+          secrets: |
+            APP_API_KEY=APP_API_KEY:latest
+
+      - name: Print Staging URLs
+        run: |
+          echo "Staging API: ${{ steps.stg.outputs.url }}"
+          echo "Staging UI:  ${{ steps.stg_ui.outputs.url }}"
 
       - name: Fetch API Keys from GCP Secret Manager
         id: secrets
@@ -157,7 +185,7 @@ jobs:
           workload_identity_provider: ${{ vars.WIF_PROVIDER || secrets.WIF_PROVIDER }}
           service_account: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
 
-      - name: Deploy Verified Image to Production Cloud Run
+      - name: Deploy Verified API Image to Production Cloud Run
         id: prod
         uses: google-github-actions/deploy-cloudrun@v2
         with:
@@ -180,7 +208,34 @@ jobs:
           secrets: |
             GOOGLE_API_KEY=GOOGLE_API_KEY:latest
             QDRANT_API_KEY=QDRANT_API_KEY:latest
+            APP_API_KEY=APP_API_KEY:latest  # NEW: Locks Production API with X-API-Key
 
-      - name: Verify Production Health
+      - name: Verify Production API Health
         run: |
           curl --fail --retry 3 --retry-delay 5 "${{ steps.prod.outputs.url }}/api/v1/health"
+
+      # NEW: Deploy Production Streamlit UI using the exact same verified image
+      - name: Deploy Verified Streamlit UI to Production Cloud Run
+        id: prod_ui
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          service: pcr-assistant-ui
+          region: ${{ env.REGION }}
+          image: ${{ needs.build.outputs.image_uri }}
+          flags: >-
+            --allow-unauthenticated
+            --memory=512Mi
+            --cpu=1
+            --max-instances=5
+            --command=/app/.venv/bin/streamlit
+            --args=run,ui/streamlit_app.py,--server.port=8080,--server.address=0.0.0.0,--server.enableCORS=false,--server.enableXsrfProtection=false
+          env_vars: |
+            API_BASE_URL=${{ steps.prod.outputs.url }}
+          secrets: |
+            APP_API_KEY=APP_API_KEY:latest
+
+      - name: Print Production URLs
+        run: |
+          echo "Production API: ${{ steps.prod.outputs.url }}"
+          echo "Production UI:  ${{ steps.prod_ui.outputs.url }}"

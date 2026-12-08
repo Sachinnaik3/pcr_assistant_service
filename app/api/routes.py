@@ -1,8 +1,9 @@
+import secrets
 import shutil
 import threading
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 from qdrant_client import models
 
@@ -15,6 +16,14 @@ router = APIRouter(prefix="/api/v1", tags=["assistant"])
 
 # Guard heavy Docling model execution so only 1 PDF is parsed in RAM at a time per container
 _PARSE_SEMAPHORE = threading.Semaphore(1)
+
+
+def verify_api_key(x_api_key: str | None = Header(default=None)) -> None:
+    """Requires a matching X-API-Key header whenever APP_API_KEY is configured."""
+    if not settings.app_api_key:
+        return
+    if not x_api_key or not secrets.compare_digest(x_api_key, settings.app_api_key):
+        raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key header")
 
 
 class ChatRequest(BaseModel):
@@ -59,7 +68,11 @@ def health_check() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@router.get("/documents", response_model=list[DocumentSummary])
+@router.get(
+    "/documents",
+    response_model=list[DocumentSummary],
+    dependencies=[Depends(verify_api_key)],
+)
 def list_documents(request: Request, project_id: str = "proj_edelivery_demo") -> list[DocumentSummary]:
     """Lists all indexed documents and chunk counts for a given project_id."""
     store = request.app.state.vector_store
@@ -98,7 +111,11 @@ def list_documents(request: Request, project_id: str = "proj_edelivery_demo") ->
     return list(docs.values())
 
 
-@router.post("/documents/upload", response_model=UploadResponse)
+@router.post(
+    "/documents/upload",
+    response_model=UploadResponse,
+    dependencies=[Depends(verify_api_key)],
+)
 def upload_document(
     request: Request,
     file: UploadFile = File(...),
@@ -139,7 +156,11 @@ def upload_document(
     )
 
 
-@router.post("/chat", response_model=ChatResponse)
+@router.post(
+    "/chat",
+    response_model=ChatResponse,
+    dependencies=[Depends(verify_api_key)],
+)
 def chat_with_assistant(request: Request, body: ChatRequest) -> ChatResponse:
     """Executes the Tier-1 ReAct Orchestrator -> Tier-2 kb_specialist graph."""
     try:

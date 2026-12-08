@@ -41,6 +41,13 @@ class Settings(BaseSettings):
     # Cloud Asset Storage (Google Cloud Storage — leave blank to use local data/images)
     gcs_bucket_name: str | None = None
 
+    # Environment ("dev" | "staging" | "production")
+    app_env: str = "dev"
+
+    # Optional API Key to protect endpoints (if None, auth is disabled locally)
+    app_api_key: str | None = None
+
+
     # Observability & Evals (Langfuse)
     langfuse_public_key: str | None = None
     langfuse_secret_key: str | None = None
