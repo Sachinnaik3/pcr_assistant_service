@@ -114,7 +114,7 @@ jobs:
           secrets: |
             GOOGLE_API_KEY=GOOGLE_API_KEY:latest
             QDRANT_API_KEY=QDRANT_API_KEY:latest
-            APP_API_KEY=APP_API_KEY:latest  # NEW: Locks Staging API with X-API-Key
+            APP_API_KEY=APP_API_KEY:latest
 
       - name: Verify Staging API Health
         run: |
@@ -208,7 +208,7 @@ jobs:
           secrets: |
             GOOGLE_API_KEY=GOOGLE_API_KEY:latest
             QDRANT_API_KEY=QDRANT_API_KEY:latest
-            APP_API_KEY=APP_API_KEY:latest  # NEW: Locks Production API with X-API-Key
+            APP_API_KEY=APP_API_KEY:latest
 
       - name: Verify Production API Health
         run: |
