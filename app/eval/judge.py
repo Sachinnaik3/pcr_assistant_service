@@ -1,3 +1,4 @@
+import time
 import httpx
 from google import genai
 from google.genai import types
@@ -20,6 +21,12 @@ JUDGE_SYSTEM_PROMPT = (
     "Retrieved Context and Golden Reference Answer."
 )
 
+# Ordered fallback list when a primary model experiences 503/429 demand spikes
+FALLBACK_GEMINI_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-lite",
+]
+
 
 class Stage4JudgeVerdict(BaseModel):
     context_precision: int = Field(
@@ -40,15 +47,41 @@ class Stage4JudgeVerdict(BaseModel):
     reasoning: str = Field(description="One concise sentence explaining the scores.")
 
 
+def _call_gemini_with_fallback(client: genai.Client, contents: str, config: types.GenerateContentConfig) -> str:
+    """Tries primary model, then fails over to lighter high-availability Gemini models on 503/429."""
+    candidates = list(dict.fromkeys([settings.vlm_model, *FALLBACK_GEMINI_MODELS]))
+    last_exc: Exception | None = None
+
+    for model_name in candidates:
+        for attempt in range(2):
+            try:
+                resp = client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+                return (resp.text or "").strip()
+            except APIError as exc:
+                last_exc = exc
+                code = getattr(exc, "code", None)
+                if code in (429, 500, 503, 504):
+                    if attempt == 0:
+                        time.sleep(2)
+                        continue
+                    print(f"[Eval Fallback] Model '{model_name}' unavailable ({code}), switching to next model...")
+                    break
+                raise
+    raise last_exc  # type: ignore[misc]
+
+
 def generate_answer(client: genai.Client, query: str, formatted_context: str) -> str:
     prompt = f"<context>\n{formatted_context}\n</context>\n\nUser Question: {query}"
     try:
-        resp = client.models.generate_content(
-            model=settings.vlm_model,
+        return _call_gemini_with_fallback(
+            client=client,
             contents=prompt,
             config=types.GenerateContentConfig(system_instruction=ANSWER_SYSTEM_PROMPT, temperature=0.1),
         )
-        return (resp.text or "").strip()
     except APIError:
         if not settings.openrouter_api_key:
             raise
@@ -83,8 +116,8 @@ def judge_generation(
         f"GENERATED ANSWER:\n{generated_answer}"
     )
     try:
-        resp = client.models.generate_content(
-            model=settings.vlm_model,
+        raw_json = _call_gemini_with_fallback(
+            client=client,
             contents=judge_prompt,
             config=types.GenerateContentConfig(
                 system_instruction=JUDGE_SYSTEM_PROMPT,
@@ -93,7 +126,7 @@ def judge_generation(
                 temperature=0.0,
             ),
         )
-        return Stage4JudgeVerdict.model_validate_json(resp.text)
+        return Stage4JudgeVerdict.model_validate_json(raw_json)
     except APIError:
         if not settings.openrouter_api_key:
             raise
