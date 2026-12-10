@@ -16,3 +16,10 @@ data/
 tests/
 scripts/
 .DS_Store
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfvars

@@ -18,7 +18,7 @@ env:
   AR_REPO: pcr-assistant
 
 jobs:
-  # 1. DEV GATE: Fast deterministic unit tests
+  # 1A. DEV GATE: Fast deterministic unit tests
   test:
     name: 1. Fast Unit Tests
     runs-on: ubuntu-latest
@@ -38,10 +38,17 @@ jobs:
           LANGFUSE_TRACING_ENABLED: "false"
         run: uv run pytest -m "not eval" -v
 
-  # 2. BUILD ONCE: Build image once and attach SHA + SemVer tag (if release)
+  # 1B. INFRA GATE: Sync GCP Buckets, Artifact Registry, Secrets & IAM before build/deploy
+  terraform:
+    name: Terraform Infra Sync
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/terraform.yml
+    secrets: inherit
+
+  # 2. BUILD ONCE: Runs only after BOTH Unit Tests and Terraform Infra Sync pass
   build:
     name: 2. Build & Tag Image
-    needs: test
+    needs: [test, terraform]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     outputs:
@@ -120,7 +127,7 @@ jobs:
         run: |
           curl --fail --retry 3 --retry-delay 5 "${{ steps.stg.outputs.url }}/api/v1/health"
 
-      # NEW: Deploy Staging Streamlit UI using the exact same Docker image
+      # Deploy Staging Streamlit UI using the exact same Docker image
       - name: Deploy Staging Streamlit UI to Cloud Run
         id: stg_ui
         uses: google-github-actions/deploy-cloudrun@v2
@@ -214,7 +221,7 @@ jobs:
         run: |
           curl --fail --retry 3 --retry-delay 5 "${{ steps.prod.outputs.url }}/api/v1/health"
 
-      # NEW: Deploy Production Streamlit UI using the exact same verified image
+      # Deploy Production Streamlit UI using the exact same verified image
       - name: Deploy Verified Streamlit UI to Production Cloud Run
         id: prod_ui
         uses: google-github-actions/deploy-cloudrun@v2
