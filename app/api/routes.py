@@ -1,9 +1,10 @@
 import secrets
 import shutil
 import threading
+import time
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from langfuse import get_client
 from pydantic import BaseModel, Field
 from qdrant_client import models
@@ -157,22 +158,35 @@ def upload_document(
     )
 
 
+def _flush_langfuse_deterministically() -> None:
+    """Blocks until Langfuse acknowledges queued spans, retrying once if a warm socket was reset."""
+    client = get_client()
+    for attempt in (1, 2):
+        start = time.perf_counter()
+        try:
+            client.flush()
+            elapsed_ms = round((time.perf_counter() - start) * 1000, 1)
+            print(f"[Langfuse] Flushed trace batch in {elapsed_ms}ms (attempt {attempt})", flush=True)
+            return
+        except Exception as exc:
+            print(f"[Langfuse] Flush attempt {attempt} failed: {exc}", flush=True)
+            if attempt == 2:
+                return
+            time.sleep(0.1)
+
+
 @router.post(
     "/chat",
     response_model=ChatResponse,
     dependencies=[Depends(verify_api_key)],
 )
-def chat_with_assistant(
-    request: Request,
-    body: ChatRequest,
-    background_tasks: BackgroundTasks,
-) -> ChatResponse:
+def chat_with_assistant(request: Request, body: ChatRequest) -> ChatResponse:
     """Executes the Tier-1 ReAct Orchestrator -> Tier-2 kb_specialist graph."""
     try:
         run_assistant = request.app.state.run_assistant
         result = run_assistant(user_query=body.query, project_id=body.project_id)
     except Exception as exc:
-        background_tasks.add_task(get_client().flush)
+        _flush_langfuse_deterministically()
         raise HTTPException(status_code=500, detail=f"{type(exc).__name__}: {exc}") from exc
 
     sources: list[RetrievedSource] = result.get("sources", [])
@@ -190,7 +204,7 @@ def chat_with_assistant(
                     )
                 )
 
-    background_tasks.add_task(get_client().flush)
+    _flush_langfuse_deterministically()
 
     return ChatResponse(
         project_id=body.project_id,
