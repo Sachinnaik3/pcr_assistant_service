@@ -18,6 +18,23 @@ import {
   id = "projects/churn-intelligence/secrets/APP_API_KEY"
 }
 
+resource "google_secret_manager_secret" "langfuse_public_key" {
+  secret_id = "LANGFUSE_PUBLIC_KEY"
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret" "langfuse_secret_key" {
+  secret_id = "LANGFUSE_SECRET_KEY"
+
+  replication {
+    auto {}
+  }
+}
+
+
 # ==============================================================================
 # 2. SECRET MANAGER CONTAINERS (No Secret Values Stored Here!)
 # ==============================================================================

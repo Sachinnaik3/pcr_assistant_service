@@ -1,3 +1,5 @@
+import time
+
 import httpx
 from google import genai
 from google.genai import types
@@ -16,6 +18,12 @@ from app.agents.state import (
 )
 from app.config import settings
 from app.knowledge.retriever import KnowledgeRetriever, RetrievedSource
+
+FALLBACK_GEMINI_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+]
 
 
 DISPATCH_SYSTEM_PROMPT = """You are the Knowledge Base Dispatcher for an enterprise project assistant.
@@ -41,20 +49,51 @@ Rules:
 5. If the findings do not contain the requested information, explicitly state that the uploaded documentation does not contain it."""
 
 
+def _call_gemini_with_fallback(
+    client: genai.Client,
+    contents: str,
+    config: types.GenerateContentConfig,
+) -> str:
+    """Tries primary Gemini model, failing over to lighter high-availability Gemini models on 503/429/timeout."""
+    candidates = list(dict.fromkeys([settings.vlm_model, *FALLBACK_GEMINI_MODELS]))
+    last_exc: Exception | None = None
+
+    for model_name in candidates:
+        for attempt in range(2):
+            try:
+                resp = client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+                return (resp.text or "").strip()
+            except Exception as exc:
+                last_exc = exc
+                code = getattr(exc, "code", None)
+                is_transient = code in (429, 500, 503, 504) or isinstance(exc, (TimeoutError, httpx.TimeoutException))
+                if is_transient:
+                    if attempt == 0:
+                        time.sleep(1.5)
+                        continue
+                    break
+                raise
+    raise last_exc  # type: ignore[misc]
+
+
 def _plan_dispatch(client: genai.Client, user_query: str) -> KBDispatchPlan:
     prompt = f"User Question: {user_query}"
     try:
-        resp = client.models.generate_content(
-            model=settings.vlm_model,
+        raw_json = _call_gemini_with_fallback(
+            client=client,
             contents=prompt,
             config=types.GenerateContentConfig(
                 system_instruction=DISPATCH_SYSTEM_PROMPT,
                 response_mime_type="application/json",
                 response_schema=KBDispatchPlan,
-                temperature=0.0,
+                http_options=types.HttpOptions(timeout=25_000),
             ),
         )
-        return KBDispatchPlan.model_validate_json(resp.text)
+        return KBDispatchPlan.model_validate_json(raw_json)
     except APIError:
         if not settings.openrouter_api_key:
             raise
@@ -68,14 +107,13 @@ def _plan_dispatch(client: genai.Client, user_query: str) -> KBDispatchPlan:
             headers={"Authorization": f"Bearer {settings.openrouter_api_key}"},
             json={
                 "model": settings.openrouter_vlm_model,
-                "temperature": 0.0,
                 "response_format": {"type": "json_object"},
                 "messages": [
                     {"role": "system", "content": DISPATCH_SYSTEM_PROMPT + schema_hint},
                     {"role": "user", "content": prompt},
                 ],
             },
-            timeout=60.0,
+            timeout=30.0,
         )
         r.raise_for_status()
         return KBDispatchPlan.model_validate_json(r.json()["choices"][0]["message"]["content"])
@@ -83,15 +121,14 @@ def _plan_dispatch(client: genai.Client, user_query: str) -> KBDispatchPlan:
 
 def _generate_synthesis(client: genai.Client, prompt: str) -> str:
     try:
-        resp = client.models.generate_content(
-            model=settings.vlm_model,
+        return _call_gemini_with_fallback(
+            client=client,
             contents=prompt,
             config=types.GenerateContentConfig(
                 system_instruction=SYNTHESIS_SYSTEM_PROMPT,
-                temperature=0.1,
+                http_options=types.HttpOptions(timeout=30_000),
             ),
         )
-        return (resp.text or "").strip()
     except APIError:
         if not settings.openrouter_api_key:
             raise
@@ -100,13 +137,12 @@ def _generate_synthesis(client: genai.Client, prompt: str) -> str:
             headers={"Authorization": f"Bearer {settings.openrouter_api_key}"},
             json={
                 "model": settings.openrouter_vlm_model,
-                "temperature": 0.1,
                 "messages": [
                     {"role": "system", "content": SYNTHESIS_SYSTEM_PROMPT},
                     {"role": "user", "content": prompt},
                 ],
             },
-            timeout=60.0,
+            timeout=30.0,
         )
         r.raise_for_status()
         return r.json()["choices"][0]["message"]["content"].strip()

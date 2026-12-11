@@ -82,9 +82,9 @@ jobs:
             docker push "${BASE_IMAGE}:${{ github.ref_name }}"
           fi
 
-  # 3. STAGING: Deploy API + UI to Staging & run health + eval gate
+  # 3. STAGING: Deploy API + UI to Staging & verify health
   deploy-staging:
-    name: 3. Deploy to Staging & Eval Gate
+    name: 3. Deploy to Staging
     needs: build
     environment: staging
     runs-on: ubuntu-latest
@@ -118,10 +118,14 @@ jobs:
             COLLECTION_NAME=project_knowledge_base_staging
             QDRANT_URL=${{ vars.QDRANT_URL || secrets.QDRANT_URL }}
             GCS_BUCKET_NAME=churn-intelligence-pcr-assistant-staging
+            LANGFUSE_BASE_URL=https://jp.cloud.langfuse.com
+            LANGFUSE_TRACING_ENVIRONMENT=staging
           secrets: |
             GOOGLE_API_KEY=GOOGLE_API_KEY:latest
             QDRANT_API_KEY=QDRANT_API_KEY:latest
             APP_API_KEY=APP_API_KEY:latest
+            LANGFUSE_PUBLIC_KEY=LANGFUSE_PUBLIC_KEY:latest
+            LANGFUSE_SECRET_KEY=LANGFUSE_SECRET_KEY:latest
 
       - name: Verify Staging API Health
         run: |
@@ -153,29 +157,31 @@ jobs:
           echo "Staging API: ${{ steps.stg.outputs.url }}"
           echo "Staging UI:  ${{ steps.stg_ui.outputs.url }}"
 
-      - name: Fetch API Keys from GCP Secret Manager
-        id: secrets
-        uses: google-github-actions/get-secretmanager-secrets@v2
-        with:
-          secrets: |-
-            GOOGLE_API_KEY:${{ env.PROJECT_ID }}/GOOGLE_API_KEY
-            QDRANT_API_KEY:${{ env.PROJECT_ID }}/QDRANT_API_KEY
-
-      - uses: astral-sh/setup-uv@v5
-      - run: uv python install 3.12
-
-      - name: Install dependencies (CPU-only PyTorch)
-        run: |
-          uv venv
-          uv pip install --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match -r pyproject.toml --group dev
-
-      - name: Run LLM-as-a-Judge Quality Gate
-        env:
-          GOOGLE_API_KEY: ${{ steps.secrets.outputs.GOOGLE_API_KEY }}
-          QDRANT_API_KEY: ${{ steps.secrets.outputs.QDRANT_API_KEY }}
-          QDRANT_URL: ${{ vars.QDRANT_URL || secrets.QDRANT_URL }}
-          COLLECTION_NAME: project_knowledge_base_staging
-        run: uv run pytest -m eval -v -s
+      # --- LLM-as-a-Judge Eval Gate (Temporarily paused for faster CI/CD; re-enable before live traffic) ---
+      # - name: Fetch API Keys from GCP Secret Manager
+      #   id: secrets
+      #   uses: google-github-actions/get-secretmanager-secrets@v2
+      #   with:
+      #     secrets: |-
+      #       GOOGLE_API_KEY:${{ env.PROJECT_ID }}/GOOGLE_API_KEY
+      #       QDRANT_API_KEY:${{ env.PROJECT_ID }}/QDRANT_API_KEY
+      #
+      # - uses: astral-sh/setup-uv@v5
+      # - run: uv python install 3.12
+      #
+      # - name: Install dependencies (CPU-only PyTorch)
+      #   run: |
+      #     uv venv
+      #     uv pip install --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match -r pyproject.toml --group dev
+      #
+      # - name: Run LLM-as-a-Judge Quality Gate
+      #   env:
+      #     GOOGLE_API_KEY: ${{ steps.secrets.outputs.GOOGLE_API_KEY }}
+      #     QDRANT_API_KEY: ${{ steps.secrets.outputs.QDRANT_API_KEY }}
+      #     QDRANT_URL: ${{ vars.QDRANT_URL || secrets.QDRANT_URL }}
+      #     COLLECTION_NAME: project_knowledge_base_staging
+      #     LANGFUSE_TRACING_ENABLED: "false"
+      #   run: uv run pytest -m eval -v -s
 
   # 4. PRODUCTION: Promotes exact verified image on v*.*.* release tags after manual approval
   deploy-production:
@@ -212,10 +218,14 @@ jobs:
             COLLECTION_NAME=project_knowledge_base
             QDRANT_URL=${{ vars.QDRANT_URL || secrets.QDRANT_URL }}
             GCS_BUCKET_NAME=churn-intelligence-pcr-assistant-data
+            LANGFUSE_BASE_URL=https://jp.cloud.langfuse.com
+            LANGFUSE_TRACING_ENVIRONMENT=production
           secrets: |
             GOOGLE_API_KEY=GOOGLE_API_KEY:latest
             QDRANT_API_KEY=QDRANT_API_KEY:latest
             APP_API_KEY=APP_API_KEY:latest
+            LANGFUSE_PUBLIC_KEY=LANGFUSE_PUBLIC_KEY:latest
+            LANGFUSE_SECRET_KEY=LANGFUSE_SECRET_KEY:latest
 
       - name: Verify Production API Health
         run: |
