@@ -3,7 +3,8 @@ import shutil
 import threading
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Request, UploadFile
+from langfuse import get_client
 from pydantic import BaseModel, Field
 from qdrant_client import models
 
@@ -161,12 +162,17 @@ def upload_document(
     response_model=ChatResponse,
     dependencies=[Depends(verify_api_key)],
 )
-def chat_with_assistant(request: Request, body: ChatRequest) -> ChatResponse:
+def chat_with_assistant(
+    request: Request,
+    body: ChatRequest,
+    background_tasks: BackgroundTasks,
+) -> ChatResponse:
     """Executes the Tier-1 ReAct Orchestrator -> Tier-2 kb_specialist graph."""
     try:
         run_assistant = request.app.state.run_assistant
         result = run_assistant(user_query=body.query, project_id=body.project_id)
     except Exception as exc:
+        background_tasks.add_task(get_client().flush)
         raise HTTPException(status_code=500, detail=f"{type(exc).__name__}: {exc}") from exc
 
     sources: list[RetrievedSource] = result.get("sources", [])
@@ -183,6 +189,8 @@ def chat_with_assistant(request: Request, body: ChatRequest) -> ChatResponse:
                         image_uri=uri,
                     )
                 )
+
+    background_tasks.add_task(get_client().flush)
 
     return ChatResponse(
         project_id=body.project_id,
